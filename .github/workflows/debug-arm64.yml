@@ -20,18 +20,18 @@ jobs:
       - name: Start the base image
         run: |
           uname -a
-          docker run -d -q --name b -e ASAN -e BUN_DEBUG_QUIET_LOGS=1 \
+          docker run -d -q --name bun-diag -e ASAN -e BUN_DEBUG_QUIET_LOGS=1 \
             -e BUN_GARBAGE_COLLECTOR_LEVEL=0 -e BUN_FEATURE_FLAG_INTERNAL_FOR_TESTING=1 \
             ghcr.io/oven-sh/bun-development-docker-image@sha256:bbd2d0eb84481734dfefc66275c2708428af5cde29bd5047bec874b429428572 \
             sleep infinity
 
       - name: Build
-        run: docker exec b bash -o pipefail -c 'bun scripts/build.ts --profile=debug --asan="$ASAN" 2>&1 | tail -n 25'
+        run: docker exec bun-diag bash -o pipefail -c 'bun scripts/build.ts --profile=debug --asan="$ASAN" 2>&1 | tail -n 25'
 
       - name: Backtrace
         if: ${{ !cancelled() }}
         run: |
-          docker exec -i b bash <<'SCRIPT'
+          docker exec -i bun-diag bash <<'SCRIPT'
           exe=build/debug/bun-debug
           ulimit -c 0
           for i in 1 2 3 4 5; do $exe --revision </dev/null; echo "exit $?"; done
