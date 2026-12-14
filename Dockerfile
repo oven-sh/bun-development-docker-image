@@ -77,12 +77,11 @@ RUN git pull && sh /tmp/install-toolchain.sh && rm /tmp/install-toolchain.sh
 
 # Put the LLVM that the script just installed on PATH, unversioned.
 # The script does this itself, but in /etc/profile.d/bun-ci.sh, which only
-# login shells read. Docker RUN/exec shells never do, so on this Debian image
-# `clang`, `ld.lld`, `llvm-symbolizer` etc. resolve only as `-N` names. A
-# stable /usr/lib/llvm-current -> the newest llvm-N tracks whatever version
-# bun main pins without editing this file on every LLVM bump.
+# login shells read. Docker RUN/exec shells never do. Ask that file where clang
+# is, so that /usr/lib/llvm-current follows bun main when it bumps or moves LLVM.
 RUN set -eu; \
-    llvm_dir="$(ls -d /usr/lib/llvm-[0-9]* | sort -V | tail -n1)"; \
+    clang="$(. /etc/profile.d/bun-ci.sh && command -v clang)"; \
+    llvm_dir="$(dirname "$(dirname "$(readlink -f "$clang")")")"; \
     test -x "$llvm_dir/bin/clang"; \
     ln -sfn "$llvm_dir" /usr/lib/llvm-current; \
     /usr/lib/llvm-current/bin/llvm-symbolizer --version
