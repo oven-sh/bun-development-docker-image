@@ -13,23 +13,48 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        asan: ["on", "off"]
+        fuzzilli: ["on", "off"]
     env:
-      ASAN: ${{ matrix.asan }}
+      FUZZILLI: ${{ matrix.fuzzilli }}
     steps:
       - name: Start the base image
         run: |
           uname -a
-          docker run -d -q --name bun-diag -e ASAN -e BUN_DEBUG_QUIET_LOGS=1 \
+          docker run -d -q --name bun-diag -e FUZZILLI -e BUN_DEBUG_QUIET_LOGS=1 \
             -e BUN_GARBAGE_COLLECTOR_LEVEL=0 -e BUN_FEATURE_FLAG_INTERNAL_FOR_TESTING=1 \
             ghcr.io/oven-sh/bun-development-docker-image@sha256:bbd2d0eb84481734dfefc66275c2708428af5cde29bd5047bec874b429428572 \
             sleep infinity
 
+      - name: Apply the candidate fix
+        run: |
+          docker exec -i bun-diag git apply <<'PATCH'
+          diff --git a/scripts/build/rust/units.ts b/scripts/build/rust/units.ts
+          index 0d1a806cd..91ded384b 100644
+          --- a/scripts/build/rust/units.ts
+          +++ b/scripts/build/rust/units.ts
+          @@ -541,7 +541,11 @@ function rustcUnitManifest(ctx: ManifestContext, unit: RustUnit): RustcUnitManif
+             // RUSTFLAGS position: after everything cargo generates, before build-script cfgs (run.ts appends those).
+             // The plan's rustflags (rust.ts's list): appended to every *target* unit, and handed to build scripts as
+             // CARGO_ENCODED_RUSTFLAGS.
+          -  if (!isHost) args.push(...plan.plannedWith.rustflags);
+          +  if (!isHost) {
+          +    // The ASAN runtime calls compiler_builtins (aarch64's outline atomics) before it has mapped the shadow memory.
+          +    const instrumented = unit.crateName !== "compiler_builtins";
+          +    args.push(...plan.plannedWith.rustflags.filter(flag => instrumented || flag !== "-Zsanitizer=address"));
+          +  }
+             if (!isHost && cfg.fuzzilli && /^bun_(aot|sema)(_|$)/.test(unit.crateName)) {
+               args.push(
+                 "-Cpasses=sancov-module",
+          PATCH
+
       - name: Build
-        run: docker exec bun-diag bash -o pipefail -c 'bun scripts/build.ts --profile=debug --asan="$ASAN" 2>&1 | tail -n 25'
+        run: docker exec bun-diag bash -o pipefail -c 'bun scripts/build.ts --profile=debug --fuzzilli="$FUZZILLI" 2>&1 | tail -n 25'
+
+      - name: Run JavaScript
+        run: docker exec bun-diag build/debug/bun-debug -p '1 + 1'
 
       - name: Backtrace
-        if: ${{ !cancelled() }}
+        if: ${{ failure() }}
         run: |
           docker exec -i bun-diag bash <<'SCRIPT'
           exe=build/debug/bun-debug
