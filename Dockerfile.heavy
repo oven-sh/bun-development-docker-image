@@ -63,15 +63,12 @@ RUN git clone --depth 1 https://github.com/oven-sh/fuzzilli.git /opt/fuzzilli &&
 
 WORKDIR /workspace/bun
 
-# --- refresh source ----------------------------------------------------------
+# --- dependencies ------------------------------------------------------------
 #
-# :prebuilt's /workspace/bun is from its own build time. Pull before the
-# WebKit grep and the build steps so everything below sees current main and
-# all baked build dirs are warm against the same commit. Kept after the
-# Swift/Fuzzilli layers so those stay cached across daily rebuilds.
+# Stay on :prebuilt's commit. A `git pull` here rebuilds build/debug, and that
+# second copy (up to 18 GB) does not fit on the GHA runner's disk.
 
-RUN git pull --ff-only && \
-    bun install && \
+RUN bun install && \
     bun install --cwd=test --ignore-scripts
 
 # --- WebKit source -----------------------------------------------------------
@@ -93,17 +90,19 @@ RUN WEBKIT_COMMIT=$(grep -oP 'WEBKIT_VERSION = "\K[0-9a-f]+' scripts/build/deps/
 
 # --- builds ------------------------------------------------------------------
 #
-# Warm caches for the profiles agents actually use, all against the
-# already-pulled main:
+# Warm caches for the profiles agents actually use, all against
+# :prebuilt's commit:
 #   build/debug/        — debug profile (ASAN on; debug-no-asan is separate)
 #   build/debug-fuzz/   — debug + fuzzilli, fuzzer target
 #   build/release/      — release profile
 # release-asan dropped: 4th build OOMs the standard GHA runner. debug
 # already covers ASAN. The retry-once on debug papers over the
-# occasional first-configure flake.
+# occasional first-configure flake. debug-fuzz drops rustc's incremental
+# cache (about 10 GB) to leave the runner room to export the image.
 
 RUN (bun run build || bun run build) && \
     bun run build:debug:fuzzilli && \
+    rm -rf build/debug-fuzz/rust-target/*/incremental && \
     bun run build:release && \
     rm -rf /tmp/*
 
