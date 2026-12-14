@@ -1,0 +1,46 @@
+name: Debug arm64 startup crash
+
+on:
+  push:
+    branches: [claude/optimistic-mendel-58rjcd]
+
+permissions: {}
+
+jobs:
+  backtrace:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        asan: ["on", "off"]
+    env:
+      ASAN: ${{ matrix.asan }}
+    steps:
+      - name: Start the base image
+        run: |
+          uname -a
+          docker run -d -q --name b -e ASAN -e BUN_DEBUG_QUIET_LOGS=1 \
+            -e BUN_GARBAGE_COLLECTOR_LEVEL=0 -e BUN_FEATURE_FLAG_INTERNAL_FOR_TESTING=1 \
+            ghcr.io/oven-sh/bun-development-docker-image@sha256:bbd2d0eb84481734dfefc66275c2708428af5cde29bd5047bec874b429428572 \
+            sleep infinity
+
+      - name: Build
+        run: docker exec b bash -o pipefail -c 'bun scripts/build.ts --profile=debug --asan="$ASAN" 2>&1 | tail -n 25'
+
+      - name: Backtrace
+        if: ${{ !cancelled() }}
+        run: |
+          docker exec -i b bash <<'SCRIPT'
+          exe=build/debug/bun-debug
+          ulimit -c 0
+          for i in 1 2 3 4 5; do $exe --revision </dev/null; echo "exit $?"; done
+          $exe -p '1 + 1' </dev/null; echo "exit $?"
+          ASAN_OPTIONS=verbosity=1 $exe --revision </dev/null 2>&1 | tail -n 30
+          llvm-readelf -lSdW $exe
+          timeout 600 gdb -q -nx -batch -ex 'set disable-randomization off' -ex run \
+            -ex 'bt 30' -ex 'bt -15' -ex 'p $_siginfo._sifields._sigfault' -ex 'info registers' \
+            -ex 'x/24i $pc-64' -ex 'info symbol $x30' -ex 'x/16i $x30-48' -ex 'info proc mappings' \
+            --args $exe --revision </dev/null
+          exit 0
+          SCRIPT
